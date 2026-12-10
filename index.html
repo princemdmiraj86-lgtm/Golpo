@@ -27,8 +27,8 @@ canvas{width:100%;border-radius:6px}
 <button id="make">Scene banan</button>
 <p id="msg" role="status">Kono scene e chap dile boro kore dekhabe.</p>
 <div id="list"></div>
-<h3>Audio + SRT</h3><button id="filebtn">Audio ar SRT file din (duto ekshathe select korun)</button><input id="files" type="file" accept="audio/*,.srt,.txt,text/plain" multiple hidden><p id="audn">Kono file dewa hoyni.</p>
-<textarea id="srt" hidden></textarea><audio id="ap" hidden></audio>
+<h3>Audio</h3><button id="filebtn">Audio file din</button><input id="files" type="file" accept="audio/*,.srt,.txt,text/plain" multiple hidden><p id="audn">Audio nei | SRT nei</p>
+<h3>SRT lekha</h3><textarea id="srt" aria-label="SRT text" spellcheck="false" placeholder="SRT file er shob lekha ekhane paste korun"></textarea><audio id="ap" hidden></audio>
 <div id="stage"><canvas id="big" width="720" height="1280"></canvas></div>
 <button id="full">Full screen</button>
 <button id="merge">Merge kore MP4 banan</button>
@@ -427,6 +427,8 @@ $('merge').onclick=async()=>{
   }catch(e){$('msg').textContent='Hoyni: '+e.message}
   busy=false;$('merge').disabled=false;
 };
+const upd=()=>{const a=$('audn');a.textContent=(a.dataset.a||'Audio nei')+' | '+($('srt').value.trim()?'SRT ache':'SRT nei')};
+$('srt').onpaste=()=>setTimeout(()=>{upd();if(scenes.length)make()},50);
 $('filebtn').onclick=()=>$('files').click();
 $('files').onchange=async e=>{
   const a=$('audn');
@@ -434,7 +436,7 @@ $('files').onchange=async e=>{
     if(/\.(srt|txt)$/i.test(f.name)||f.type.startsWith('text'))$('srt').value=await f.text();
     else try{AUD=await new OfflineAudioContext(2,1,44100).decodeAudioData(await f.arrayBuffer());URL.revokeObjectURL($('ap').src);$('ap').src=URL.createObjectURL(f);a.dataset.a='Audio: '+f.name+' ('+AUD.duration.toFixed(1)+'s)'}catch(x){AUD=null;a.dataset.a='Audio porte parlam na'}
   }
-  a.textContent=(a.dataset.a||'Audio nei')+' | '+($('srt').value.trim()?'SRT ache':'SRT nei');
+  upd();
   if(scenes.length)make();
 };
 make();
