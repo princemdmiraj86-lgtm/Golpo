@@ -27,7 +27,7 @@ canvas{width:100%;border-radius:6px}
 <button id="make">Scene banan</button>
 <p id="msg" role="status">Kono scene e chap dile boro kore dekhabe.</p>
 <div id="list"></div>
-<h3>Audio</h3><button id="filebtn">Audio file din</button><input id="files" type="file" accept="audio/*,.srt,.txt,text/plain" multiple hidden><p id="audn">Audio nei | SRT nei</p>
+<h3>Audio</h3><button id="filebtn">Audio + SRT file din</button><input id="files" type="file" accept="audio/*,.srt,.txt,text/plain" multiple hidden><p id="audn">Audio nei | SRT nei</p>
 <h3>SRT lekha</h3><textarea id="srt" aria-label="SRT text" spellcheck="false" placeholder="SRT file er shob lekha ekhane paste korun"></textarea><audio id="ap" hidden></audio>
 <div id="stage"><canvas id="big" width="720" height="1280"></canvas></div>
 <button id="full">Full screen</button>
@@ -285,13 +285,87 @@ function ceilItems(it,t,p,n){
     if(k==='cat')catSit(590,1000,1,t);
   }
 }
+/* ===== Drawing kit: Claude can draw ANYTHING from simple shapes (el / draw). x,y: 0-1 of frame; sizes: part of frame width ===== */
+let THEME={};
+const THEMES={warm:{bg:'#fff4e0',ink:'#2b2118',accent:'#f2a33a',accent2:'#e05a47',soft:'#ffe2b8',cool:'#5aa9e6',green:'#5fb35a'},
+ night:{bg:'#101836',ink:'#f2f4ff',accent:'#ffd166',accent2:'#ef6f6c',soft:'#2a3566',cool:'#7cc6fe',green:'#5fd38d'},
+ ocean:{bg:'#0f4c75',ink:'#ffffff',accent:'#ffd166',accent2:'#ff7b54',soft:'#3282b8',cool:'#bbe1fa',green:'#3ddc97'},
+ pastel:{bg:'#f7f3ff',ink:'#2d2a40',accent:'#ff8fab',accent2:'#7b6cf6',soft:'#e4dcff',cool:'#8ecae6',green:'#95d5b2'},
+ bold:{bg:'#ffd23f',ink:'#111111',accent:'#ee4266',accent2:'#3bceac',soft:'#fff3b0',cool:'#540d6e',green:'#0ead69'}};
+function setTheme(t){THEME={...THEMES.warm};if(typeof t==='string'&&THEMES[t.toLowerCase()])THEME={...THEMES[t.toLowerCase()]};else if(t&&typeof t==='object'){const b=THEMES[String(t.preset||t.name||'').toLowerCase()];if(b)Object.assign(THEME,b);Object.assign(THEME,t.colors||t)}}
+const CL=c=>typeof c==='string'?(THEME[c]??c):null;
+const BLANK={blank:0,none:0,plain:0,color:0,studio:0,underwater:['#5fd0f0','#0a3460'],space:['#05081f','#1d0f3f'],sky:['#7cc8ff','#e9f7ff'],sunset:['#ff9a62','#6a3d8f'],night_sky:['#0b1438','#243a7a']};
+function bgFill(s,t){
+  const P=BLANK[s.place],b=s.bg,arr=Array.isArray(b)?b:b&&typeof b==='object'?[b.top,b.bottom]:typeof b==='string'?[b,b]:P||[THEME.bg,THEME.soft||THEME.bg];
+  box(-400,-400,1520,2080,lg(0,0,0,1280,[[0,CL(arr[0])||'#fff'],[1,CL(arr[1]||arr[0])||'#eee']]));
+  if(s.place==='underwater'){g.save();for(let i=0;i<5;i++){g.globalAlpha=.08;tri('#fff',120+i*130+Math.sin(t*.5+i)*30,-50,60+i*150,1300,200+i*150,1300)}g.globalAlpha=1;
+    for(let i=0;i<18;i++){const u=(t*.12+rnd(9,i))%1,x=rnd(7,i)*720+Math.sin(t*2+i)*12,r=3+rnd(5,i)*9;g.strokeStyle='#ffffff88';g.lineWidth=2;g.beginPath();g.arc(x,1280-u*1400,r,0,7);g.stroke()}
+    box(-400,1130,1520,300,'#e8c98a');g.restore()}
+  if(s.place==='space'||s.place==='night_sky')for(let i=0;i<70;i++)oval(rnd(3,i)*720,rnd(4,i)*1280,2,2,'rgba(255,255,255,'+(.4+.6*Math.abs(Math.sin(t*2+i)))+')');
+  if(s.place==='sky')for(let i=0;i<4;i++){const x=((i*230+t*18)%1000)-140,y=200+i*230;for(const [dx,dy,r] of [[0,0,60],[60,-25,70],[125,0,55]])oval(x+dx,y+dy,r,r*.75,'#ffffffdd')}
+}
+const EZ={linear:u=>u,in:u=>u*u,out:u=>1-(1-u)*(1-u),inout:u=>u<.5?2*u*u:1-2*(1-u)*(1-u),back:u=>{const c=1.70158;return 1+(c+1)*Math.pow(u-1,3)+c*Math.pow(u-1,2)},bounce:u=>{const n=7.5625,d=2.75;return u<1/d?n*u*u:u<2/d?n*(u-=1.5/d)*u+.75:u<2.5/d?n*(u-=2.25/d)*u+.9375:n*(u-=2.625/d)*u+.984375}};
+function elState(e,t){
+  const o={x:+e.x||0,y:+e.y||0,s:e.s??1,rot:e.rot||0,op:e.op??1};
+  if(Array.isArray(e.kf)&&e.kf.length){const K=e.kf.filter(k=>k&&Number.isFinite(+k.t)).sort((a,b)=>a.t-b.t);
+    for(const p of ['x','y','s','rot','op']){const L=K.filter(k=>k[p]!=null);if(!L.length)continue;
+      if(t<=L[0].t){if(e[p]==null)o[p]=L[0][p];else if(L[0].t>0){const u=(EZ[L[0].ease||e.ease]||EZ.inout)(clamp(t/L[0].t,0,1));o[p]=o[p]+(L[0][p]-o[p])*u}else o[p]=L[0][p];continue}
+      if(t>=L[L.length-1].t){o[p]=L[L.length-1][p];continue}
+      let k=0;while(t>=L[k+1].t)k++;const A=L[k],B=L[k+1],u=(EZ[B.ease||e.ease]||EZ.inout)((t-A.t)/Math.max(.001,B.t-A.t));o[p]=A[p]+(B[p]-A[p])*u}}
+  if(e.to&&typeof e.to==='object'){const ta=e.ta??0,tb=e.tb??(ta+1),u=(EZ[e.ease]||EZ.inout)(clamp((t-ta)/Math.max(.001,tb-ta),0,1));for(const p of ['x','y','s','rot','op'])if(e.to[p]!=null)o[p]=o[p]+(e.to[p]-o[p])*u}
+  const a=e.a??0,d=e.ind??.45,ui=clamp((t-a)/d,0,1),uo=e.b!=null?clamp((e.b-t)/.35,0,1):1;let sx=1,sy=1;
+  switch(e.in){case 'pop':sx=sy=EZ.back(ui);break;case 'grow':sx=sy=EZ.out(ui);break;case 'fade':o.op*=ui;break;case 'up':o.y+=.06*(1-EZ.out(ui));o.op*=ui;break;case 'down':o.y-=.06*(1-EZ.out(ui));o.op*=ui;break;
+    case 'left':o.x-=.25*(1-EZ.out(ui));o.op*=ui;break;case 'right':o.x+=.25*(1-EZ.out(ui));o.op*=ui;break;case 'drop':o.y-=.5*(1-EZ.bounce(ui));break;case 'spin':o.rot-=360*(1-EZ.out(ui));sx=sy=EZ.out(ui);break;default:o.op*=e.in==='none'?1:ui}
+  if(e.out==='pop'){sx*=uo;sy*=uo}else o.op*=uo;
+  const am=e.amp??1,sp=e.speed??1,T=t*sp;
+  switch(e.loop){case 'bob':o.y+=Math.sin(T*3)*.008*am;break;case 'float':o.y+=Math.sin(T*1.5)*.015*am;o.x+=Math.sin(T*.9)*.006*am;break;case 'spin':o.rot+=T*90*am;break;
+    case 'pulse':{const k=1+Math.sin(T*5)*.06*am;sx*=k;sy*=k;break}case 'sway':o.rot+=Math.sin(T*2)*6*am;break;case 'blink':o.op*=.55+.45*Math.sin(T*6);break;
+    case 'shake':o.x+=Math.sin(T*40)*.004*am;break;case 'swim':o.x+=Math.sin(T*1.2)*.03*am;o.rot+=Math.sin(T*6)*5*am;break;case 'fly':o.y+=Math.sin(T*4)*.01*am;o.rot+=Math.sin(T*4)*4*am;break;case 'wiggle':o.rot+=Math.sin(T*9)*8*am;break;case 'breathe':sy*=1+Math.sin(T*2.5)*.03*am;break}
+  o.sx=sx*o.s;o.sy=sy*o.s;return o;
+}
+function drawEl(e,t,top){const sv=g.getTransform(),ga=g.globalAlpha;try{drawEl0(e,t,top)}catch(x){console.warn('el',x)}g.setTransform(sv);g.globalAlpha=ga;g.shadowColor='#0000';g.setLineDash([])}
+const EAL={square:'rect',box:'rect',rectangle:'rect',oval:'ellipse',dot:'circle',emoji:'icon',polygon:'poly',triangle:'poly',label:'text',title:'text',svg:'path',grp:'group'};
+function normEls(L,top){return (Array.isArray(L)?L:[]).filter(e=>e&&typeof e==='object').map(e=>{e={...e};e.type=EAL[String(e.type||'').toLowerCase()]||String(e.type||(e.el||e.children?'group':e.e||e.icon?'icon':e.text!=null?'text':'rect')).toLowerCase();
+  for(const k of ['x','y','x2','y2','w','h','r','s','rot','op','a','b','ta','tb','fs','lw','rr'])if(e[k]!=null){const n=+e[k];if(Number.isFinite(n))e[k]=n;else delete e[k]}
+  const px=v=>v!=null&&Math.abs(v)>1.5;if(px(e.x))e.x/=720;if(px(e.x2))e.x2/=720;if(px(e.y))e.y/=top?1280:720;if(px(e.y2))e.y2/=top?1280:720;for(const k of ['w','h','r'])if(px(e[k]))e[k]/=720;
+  if(e.type==='poly'&&Array.isArray(e.pts))e.pts=e.pts.filter(p=>Array.isArray(p)&&p.length>1).map(p=>[+p[0]>1.5?p[0]/720:+p[0],+p[1]>1.5?p[1]/(top?1280:720):+p[1]]);
+  if(e.type==='group')e.el=normEls(e.el||e.children,false);if(e.to&&typeof e.to!=='object')delete e.to;if(e.kf&&!Array.isArray(e.kf))delete e.kf;return e})}
+function drawEl0(e,t,top){
+  if(!e||typeof e!=='object')return;if(e.a!=null&&t<e.a)return;if(e.b!=null&&t>e.b+.35)return;
+  const o=elState(e,t);if(o.op<=0.003)return;const W=720,X=top?o.x*W:o.x*W,Y=top?o.y*1280:o.y*W;
+  g.save();g.translate(X,Y);g.rotate(o.rot*Math.PI/180);g.scale(e.flip?-o.sx:o.sx,o.sy);g.globalAlpha*=clamp(o.op,0,1);
+  if(e.shadow){g.shadowColor='#0005';g.shadowBlur=18;g.shadowOffsetY=8}
+  const w=(e.w??.2)*W,h=(e.h??e.w??.2)*W,r=(e.r??.05)*W,f=e.grad&&Array.isArray(e.grad)?lg(0,-h/2,0,h/2,[[0,CL(e.grad[0])],[1,CL(e.grad[1])]]):CL(e.fill),st=CL(e.stroke),lw=e.lw??(st?4:0);
+  const paint=()=>{if(f&&e.fill!=='none'){g.fillStyle=f;g.fill()}if(st&&lw){g.shadowColor='#0000';g.strokeStyle=st;g.lineWidth=lw;g.lineCap='round';g.lineJoin='round';if(e.dash)g.setLineDash([lw*3,lw*2]);g.stroke()}};
+  const prog=e.in==='draw'?clamp((t-(e.a??0))/(e.ind??.8),0,1):1;
+  switch(e.type){
+    case 'rect':g.beginPath();g.roundRect?g.roundRect(-w/2,-h/2,w,h,(e.rr??0)*W):g.rect(-w/2,-h/2,w,h);paint();break;
+    case 'circle':g.beginPath();g.arc(0,0,r,0,Math.PI*2*prog);paint();break;
+    case 'ellipse':g.beginPath();g.ellipse(0,0,w/2,h/2,0,0,Math.PI*2);paint();break;
+    case 'arc':g.beginPath();g.arc(0,0,r,(e.from??0)*Math.PI/180,((e.from??0)+((e.deg??180)*prog))*Math.PI/180);paint();break;
+    case 'line':{const x2=((e.x2??e.x)-e.x)*W*(top?1:1),y2=((e.y2??e.y)-e.y)*(top?1280:W);g.beginPath();g.moveTo(0,0);g.lineTo(x2*prog,y2*prog);g.strokeStyle=st||CL(e.fill)||THEME.ink;g.lineWidth=e.lw??6;g.lineCap='round';if(e.dash)g.setLineDash([g.lineWidth*3,g.lineWidth*2]);g.stroke();break}
+    case 'poly':{const P=(e.pts||[]).filter(p=>Array.isArray(p));if(P.length<2)break;g.beginPath();P.forEach((p,i)=>{const px=(p[0]-(top?0:0))*W,py=p[1]*(top?1280:W);i?g.lineTo(px,py):g.moveTo(px,py)});if(e.closed!==false)g.closePath();paint();break}
+    case 'path':{try{const k=w/100;g.scale(k,k);g.lineWidth=(e.lw??4)/k;const P=new Path2D(String(e.d||''));if(f&&e.fill!=='none'){g.fillStyle=f;g.fill(P)}if(st){g.strokeStyle=st;g.lineCap='round';g.lineJoin='round';g.stroke(P)}}catch(x){}break}
+    case 'text':{const fs=e.fs??46,tx=String(e.text??''),n=e.in==='type'?Math.floor(Array.from(tx).length*clamp((t-(e.a??0))/(e.ind??1.2),0,1)):1e9;
+      g.font=(e.bold===false?'':'bold ')+fs+'px "Hind Siliguri","Noto Sans Bengali",sans-serif';g.textAlign=e.align||'center';g.textBaseline='middle';const L=Array.from(tx).slice(0,n).join('').split('\n');
+      L.forEach((l,i)=>{const yy=(i-(L.length-1)/2)*fs*1.25;if(e.box){const m=g.measureText(l).width;g.save();g.fillStyle=CL(e.box);g.beginPath();(g.roundRect?g.roundRect(-m/2-22,yy-fs*.7,m+44,fs*1.4,fs*.4):g.rect(-m/2-22,yy-fs*.7,m+44,fs*1.4));g.fill();g.restore()}
+        if(st){g.strokeStyle=st;g.lineWidth=lw||6;g.lineJoin='round';g.strokeText(l,0,yy)}g.fillStyle=f||THEME.ink;g.fillText(l,0,yy)});break}
+    case 'icon':{const fs=(e.w??.15)*W;g.font=fs+'px "Noto Color Emoji","Apple Color Emoji","Segoe UI Emoji",sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(String(e.e??e.icon??e.text??'⭐'),0,0);break}
+    case 'group':(e.el||e.children||[]).forEach(c=>drawEl(c,t,false));break;
+  }
+  g.restore();
+}
+function drawEls(s,t,layer){(s.els||[]).forEach(e=>{if((e.layer==='front'?'front':'back')===layer)drawEl(e,t,true)})}
+function mapEls(L,M){(L||[]).forEach(e=>{if(!e||typeof e!=='object')return;for(const k of ['a','b','ta','tb'])if(e[k]!=null)e[k]=M(e[k]);if(Array.isArray(e.kf))e.kf.forEach(q=>{if(q&&q.t!=null)q.t=M(q.t)});mapEls(e.el||e.children,M)})}
+
 function world(s,t){
   const SS=s.ssec||s.sec||1,lt=t-(s.off||0);
   if(s.paper!=null)return paperScene(s,lt);
   if(s.insert)return insertScene(s,lt);
   SD=s.env||0;RN=s.weather==='rain'?1:0;OC=RN||s.weather==='cloudy'||s.weather==='fog'||s.weather==='snow'?1:0;WIND=s.storm?2.2:RN?1.5:s.weather==='windy'?1.4:s.weather==='snow'?.6:.35+rnd(SD,9)*.5;HEADS=[];
   const p0=PLACES.includes(s.place)?s.place:'field',desk=p0==='study',pond=p0==='pond',p=desk?'room':pond?'river':p0,n=s.time==='night',e=s.time==='evening',it=s.items||[],v=SD%3;
-  if(p==='room')roomBG(s,t,n,e);
+  if(s.bgOnly)bgFill(s,t);
+  else if(p==='room')roomBG(s,t,n,e);
   else if(p==='city'){sky(s,t,n,e);cityBG(n,e,t)}
   else{sky(s,t,n,e);hills(n,e);
     if(p==='river'||p==='sea'){
@@ -313,7 +387,7 @@ function world(s,t){
     }
   }
   ceilItems(it,t,p,n);
-  const OB=s.objs||[];OB.forEach((o,i)=>{if(o.layer!=='front')obj(o,i,OB.length,t,p,n,SS)});
+  const OB=s.objs||[];OB.forEach((o,i)=>{if(o.layer!=='front')obj(o,i,OB.length,t,p,n,SS)});drawEls(s,t,'back');
   const list=s.chars||[],sdx=n?0:e?-70:-34,X=list.map(c=>charX(c,t,SS)),
     spk=Number.isInteger(s.talk)&&list[s.talk]?s.talk:-1,tw=spk<0?0:talkW(s,lt);
   list.forEach((c,i)=>{
@@ -343,7 +417,7 @@ function world(s,t){
     person({...c,x:a,face:(c.face2&&t>=(c.at??s.at??SS/2))?c.face2:(c.face||s.face),look,yaw,_gw:G.w,_ph:ph,_mv:mvTo,_dir:dir,_pd:pdr,listen:spk>=0&&spk!==i?tw:0,rain:RN},t,p!=='room',spk===i?tw:0);g.restore();
   });
   if(desk)deskFront(s,t);
-  OB.forEach((o,i)=>{if(o.layer==='front')obj(o,i,OB.length,t,p,n,SS)});
+  OB.forEach((o,i)=>{if(o.layer==='front')obj(o,i,OB.length,t,p,n,SS)});drawEls(s,t,'front');
   if(s.weather==='snow'&&p!=='room'){box(-300,820,1320,460,'#ffffff55');g.fillStyle='#fff';for(let i=0;i<70;i++){const x=(i*97+Math.sin(t+i)*30+720)%720,y=(i*131+t*(60+i%5*20))%1300;g.beginPath();g.arc(x,y,2+i%3,0,7);g.fill()}}
   if(s.weather==='fog'&&p!=='room')for(let i=0;i<6;i++)oval((i*190+t*18)%900-90,620+i*90,280,46,'#ffffff40');
 }
@@ -376,12 +450,25 @@ function deskFront(s,t=0){
   if(it.includes('boats'))for(let i=0;i<3;i++)tri('#fffaf0',420+i*55,890,470+i*55,890,445+i*55,845);
   box(200,870,90,22,'#f5efe0',3);box(204,874,82,5,'#2f62a8')
 }
-function parse(raw){TITLE='';const J=x=>{const j=JSON.parse(x);if(Array.isArray(j))return j;TITLE=typeof j?.title==='string'?j.title:'';return j?.scenes};
+
+/* forgiving JSON reader: fixes smart quotes, comments, trailing commas and a JSON that was cut off in the middle */
+function repairJSON(x){
+  x=x.replace(/^\uFEFF/,'').replace(/[\u201C\u201D\u201E\u201F\u2033]/g,'"').replace(/\/\*[\s\S]*?\*\//g,'');
+  let o='',str=false,esc=false,st=[],cut=-1,cutSt=null;
+  for(let i=0;i<x.length;i++){const c=x[i];
+    if(str){o+=c;if(esc)esc=false;else if(c==='\\')esc=true;else if(c==='"')str=false;else if(c==='\n'){o=o.slice(0,-1)+'\\n'}continue}
+    if(c==='/'&&x[i+1]==='/'){while(i<x.length&&x[i]!=='\n')i++;continue}
+    if(c==='"')str=true;else if(c==='{'||c==='[')st.push(c==='{'?'}':']');else if(c==='}'||c===']'){st.pop();cut=o.length+1;cutSt=st.slice();if(!st.length){o+=c;break}}
+    o+=c}
+  o=o.replace(/,\s*([}\]])/g,'$1');
+  if(str||st.length){if(cut<0)return o;o=x.slice(0,0)+o.slice(0,cut).replace(/,\s*$/,'')+cutSt.reverse().join('');o=o.replace(/,\s*([}\]])/g,'$1')}
+  return o}
+function parse(raw){TITLE='';setTheme(null);const J=x=>{const j=JSON.parse(x);if(Array.isArray(j))return j;TITLE=typeof j?.title==='string'?j.title:'';setTheme(j?.theme??j?.look);return j?.scenes};
   raw=raw.replace(/```\w*/g,'').trim();
   if(!raw)throw Error('box khali');
   if(raw[0]==='['||raw.includes('{')){
-    raw=raw[0]==='['?raw.slice(0,raw.lastIndexOf(']')+1):raw.slice(raw.indexOf('{'),raw.lastIndexOf('}')+1);
-    try{return J(raw)}catch(e){return J(raw.replace(/[“”]/g,'"'))}
+    raw=raw[0]==='['?raw.slice(0,Math.max(raw.lastIndexOf(']')+1,raw.length)):raw.slice(raw.indexOf('{'));{const k=raw.lastIndexOf('}');try{JSON.parse(raw.slice(0,k+1));raw=raw.slice(0,k+1)}catch(e){}}
+    try{return J(raw)}catch(e){const r=repairJSON(raw);try{return J(r)}catch(e2){return J(repairJSON(raw.slice(raw.indexOf('{'))))}}
   }
   const has=(l,r)=>r.test(l);
   let prev={};
@@ -759,7 +846,9 @@ function normScene(r){
   /* aliases map to the existing renderers; unknown values keep the old fallbacks */
   const lo=v=>String(v).trim().toLowerCase();
   if(s.shot!=null)s.shot=lo(s.shot);
-  if(s.place!=null){const v=lo(s.place);s.place=PLACES.includes(v)?v:PLACE_AL[v]||s.place}
+  if(s.place!=null){const v=lo(s.place).replace(/[\s-]+/g,'_');s.place=PLACES.includes(v)?v:BLANK[v]!==undefined?v:PLACE_AL[v]||s.place}
+  s.bgOnly=BLANK[s.place]!==undefined||(s.place==null&&r.bg!=null);
+  {const L=r.el??r.draw??r.elements;s.els=Array.isArray(L)?normEls(JSON.parse(JSON.stringify(L)),true):undefined}
   delete s.tint;if(s.time!=null){const v=lo(s.time),m=TIME_AL[v];if(m){s.time=m[0];if(m[1])s.tint=m[1]}else s.time=v}
   delete s.storm;if(s.weather!=null){const v=lo(s.weather),m=WX_AL[v];if(m!=null){s.weather=m==='storm'?'rain':m;if(m==='storm')s.storm=1}else s.weather=v}
   if(s.light!=null){if(typeof s.light==='string')s.light=lo(s.light);else{const n=num(s.light);if(n===undefined)delete s.light;else s.light=clamp(n,-1,1)}}
@@ -780,7 +869,7 @@ function normScene(r){
   for(const k of ['talk','shake','at','env'])if(OWN(s,k)){const n=num(s[k]);if(n===undefined)delete s[k];else s[k]=k==='talk'?Math.max(0,Math.trunc(n)):n}
   if(Array.isArray(r.cues)){const q=r.cues.map(c=>c&&{a:num(c.a),b:num(c.b),text:String(c.text??'')}).filter(c=>c&&c.a>=0&&c.b>c.a);if(q.length)s.cues=q;else delete s.cues}else delete s.cues;
   const ch=Array.isArray(r.chars)?r.chars.map(normChar).filter(Boolean):null;
-  if(ch)s.chars=ch;else if(s.paper==null&&!s.insert)s.chars=s.place==='sea'?[]:[{type:'girl',face:s.face}];else delete s.chars;
+  if(ch)s.chars=ch;else if(s.paper==null&&!s.insert)s.chars=s.place==='sea'||s.bgOnly||s.els?.length?[]:[{type:'girl',face:s.face}];else delete s.chars;
   const T=r.transition,tt=typeof T==='string'?T:T&&typeof T==='object'?T.type||T.kind:'',kind=TRANS.get(String(tt||'').toLowerCase());
   delete s.trans;if(kind){const d=num(T&&typeof T==='object'?T.sec??T.dur:undefined,.25);s.trans={type:kind,sec:Math.min(2,Math.max(.05,d),s.sec*.5)}}
   return s;
@@ -813,11 +902,62 @@ function parseSrt(x){
    else (if the texts do not match at all) in order, one SRT line per scene. JSON "sec" is then replaced by the real time,
    and every timed event inside the scene (face2/at, take, drop, bubble, props, overlay) is moved with its words. */
 const normT=x=>String(x||'').normalize('NFC').replace(/\*/g,'').replace(/[^\p{L}\p{N}\p{M}]/gu,'').toLowerCase();
+/* ---------- Voice map: finds where the voice really speaks and where it pauses, from the audio itself ---------- */
+let VM=null,VMa=null;
+function voiceMap(){
+  if(!AUD)return null;if(VMa===AUD)return VM;VMa=AUD;VM=null;
+  try{
+    const sr=AUD.sampleRate,hop=Math.max(1,Math.round(sr*.01)),dt=hop/sr,N=Math.floor(AUD.length/hop),L=AUD.getChannelData(0),R=AUD.numberOfChannels>1?AUD.getChannelData(1):L,e=new Float32Array(N);
+    for(let i=0;i<N;i++){let s=0;const o=i*hop;for(let k=0;k<hop;k++){const v=(L[o+k]+R[o+k])*.5;s+=v*v}e[i]=10*Math.log10(s/hop+1e-12)}
+    const sm=new Float32Array(N);for(let i=0;i<N;i++){let s=0,c=0;for(let k=-2;k<=2;k++){const j=i+k;if(j>=0&&j<N){s+=e[j];c++}}sm[i]=s/c}
+    const so=Array.from(sm).filter(v=>v>-100).sort((a,b)=>a-b);if(so.length<50)return null;
+    const P=q=>so[Math.floor(q*(so.length-1))],lo=P(.08),hi=P(.95);if(hi-lo<10)return null;
+    const on=lo+(hi-lo)*.42,off=lo+(hi-lo)*.32;let S=[],st=0,b0=0;
+    for(let i=0;i<=N;i++){const v=i<N?sm[i]:-999;if(!st&&v>on){st=1;b0=i}else if(st&&v<off){st=0;S.push([b0*dt,i*dt])}}
+    const M=[];for(const s of S){const q=M[M.length-1];if(q&&s[0]-q[1]<.2)q[1]=s[1];else M.push([s[0],s[1]])}
+    S=M.filter(s=>s[1]-s[0]>=.07);
+    const tot=S.reduce((a,s)=>a+s[1]-s[0],0),dur=AUD.duration;if(!S.length||tot<dur*.08||tot>dur*.98)return null;
+    VM={S,tot};return VM;
+  }catch(x){console.error(x);return null}
+}
+const spIn=(V,a,b)=>V.S.reduce((m,s)=>m+Math.max(0,Math.min(b,s[1])-Math.max(a,s[0])),0);
+/* time at which `amt` seconds of real speech have passed since `a` (pauses are skipped) */
+function spAt(V,a,amt){let r=amt;for(const s of V.S){if(s[1]<=a)continue;const x=Math.max(a,s[0]),d=s[1]-x;if(r<=d)return x+r;r-=d}return V.S.length?V.S[V.S.length-1][1]:a+amt}
+/* puts every SRT line on the real voice. If the SRT already fits the voice, only tiny fixes; if not, the lines are
+   re-placed one after another using the real pauses and the speaking speed (letters per second of real speech). */
+function refineCues(C,V){
+  const near=t=>V.S.some(s=>Math.abs(s[0]-t)<.3),good=C.filter(c=>near(c.a)).length/C.length;
+  if(good>=.8){
+    C.forEach(c=>{let best=null;for(const s of V.S){const d=Math.abs(s[0]-c.a);if(d<.3&&(best==null||d<Math.abs(best-c.a)))best=s[0]}if(best!=null&&best<c.b-.2)c.a=best});
+    return 'light';
+  }
+  const len=C.map(c=>Math.max(1,normT(c.text).length)),rate=len.reduce((a,b)=>a+b,0)/V.tot;let t=0;
+  C.forEach((c,i)=>{
+    const sg=V.S.find(s=>s[1]>t+.02);const na=sg?Math.max(sg[0],t):t+.1;
+    if(i===C.length-1){c.a=na;c.b=Math.max(na+.3,V.S[V.S.length-1][1]);return}
+    const ex=Math.max(.3,len[i]/rate);let best=null,bs=1e9;
+    V.S.forEach((s,k)=>{if(s[1]<=na+.2)return;const cum=spIn(V,na,s[1]);if(cum>ex*2.5+1)return;
+      const gap=k<V.S.length-1?V.S[k+1][0]-s[1]:1.5,sc=Math.abs(cum-ex)/ex-.25*Math.min(gap,1.5)/1.5;if(sc<bs){bs=sc;best=s[1]}});
+    c.a=na;c.b=best??(na+ex);t=c.b;
+  });
+  return 'full';
+}
+/* splits one caption line at the real pauses inside it, so words appear exactly when they are spoken */
+function splitBySpeech(q,V){
+  const seg=V.S.map(s=>[Math.max(q.a,s[0]),Math.min(q.b,s[1])]).filter(s=>s[1]-s[0]>.05);
+  const W=String(q.text).trim().split(/\s+/).filter(Boolean);if(seg.length<2||W.length<2)return [q];
+  const wl=W.map(w=>Math.max(1,normT(w).length)),WT=wl.reduce((a,b)=>a+b,0),ST=seg.reduce((a,s)=>a+s[1]-s[0],0),cut=[];let acc=0,run=0;
+  seg.forEach(s=>{run+=s[1]-s[0];cut.push(run/ST)});
+  const G=seg.map(()=>[]);W.forEach((w,k)=>{const f=(acc+wl[k]/2)/WT;acc+=wl[k];let g=cut.findIndex(c=>f<=c+1e-9);G[g<0?G.length-1:g].push(w)});
+  const out=[];G.forEach((ws,g)=>{if(!ws.length)return;const p=out[out.length-1];if(p&&seg[g][0]-p.b<.15){p.b=seg[g][1];p.text+=' '+ws.join(' ')}else out.push({a:seg[g][0],b:seg[g][1],text:ws.join(' ')})});
+  if(!out.length)return [q];out[0].a=Math.min(out[0].a,q.a);out[out.length-1].b=Math.max(out[out.length-1].b,q.b);return out;
+}
 function syncSrt(list){
   const raw=$('srt').value.trim();if(!raw)return '';
   const C=parseSrt(raw);if(!C.length)return '. SRT pore parlam na';
+  const V=voiceMap(),vm=V?refineCues(C,V):'';
   let G='';C.forEach(c=>{c.p0=G.length;G+=normT(c.text);c.p1=G.length});
-  const tAt=(p,e)=>{for(const c of C){if(e?p<=c.p1:p<c.p1){if(p<c.p0)return c.a;const n=c.p1-c.p0;return n?c.a+(c.b-c.a)*(p-c.p0)/n:c.a}}return C[C.length-1].b};
+  const tAt=(p,e)=>{for(const c of C){if(e?p<=c.p1:p<c.p1){if(p<c.p0)return c.a;const n=c.p1-c.p0,f=n?(p-c.p0)/n:0;if(V&&f>0&&f<1){const sp=spIn(V,c.a,c.b);if(sp>.2)return clamp(spAt(V,c.a,f*sp),c.a,c.b)}return c.a+(c.b-c.a)*f}}return C[C.length-1].b};
   const n=list.length,R=new Array(n).fill(null);let ptr=0,hit=0,want=0,seq=false;
   const find=(T,from,lim)=>{if(!T)return -1;let k=G.indexOf(T,from);if(k>=0&&k-from<=lim)return k;const h=T.slice(0,Math.min(12,T.length));k=G.indexOf(h,from);return k>=0&&k-from<=lim?k:-1};
   list.forEach((s,i)=>{
@@ -849,29 +989,30 @@ function syncSrt(list){
   let moved=0;
   list.forEach((s,i)=>{
     const s0=s.sec,s1=Math.max(.1,(i<n-1?S[i+1]:END)-S[i]),st=S[i],oc=(s.cues||[]).slice();
-    let nc=null;
+    let nc=null,ncK=null;
     if(R[i]){
       if(seq){const [x,y]=R[i].ci,cs=C.slice(x,Math.min(C.length,y+1));nc=cs.map(c=>({a:c.a-st,b:c.b-st,text:c.text}))}
       else if(oc.length){let p=R[i].p0;nc=oc.map(q=>{const T=normT(q.text),k=find(T,p,80);if(k<0)return null;p=k+T.length;return{a:tAt(k)-st,b:tAt(k+T.length,1)-st,text:q.text}});
         if(nc.some(q=>!q)){const a=tAt(R[i].p0)-st,b=tAt(R[i].p1,1)-st,L=oc.reduce((m,q)=>m+Math.max(1,normT(q.text).length),0);let u=a;nc=oc.map(q=>{const d=(b-a)*Math.max(1,normT(q.text).length)/L,o={a:u,b:u+d,text:q.text};u+=d;return o})}}
       else nc=[{a:tAt(R[i].p0)-st,b:tAt(R[i].p1,1)-st,text:s.text||C.filter(c=>c.p0>=R[i].p0&&c.p1<=R[i].p1).map(c=>c.text).join(' ')}];
+      ncK=nc;if(V)nc=nc.flatMap(q=>splitBySpeech({a:q.a+st,b:q.b+st,text:q.text},V).map(r=>({a:r.a-st,b:r.b-st,text:r.text})));
       nc=nc.map(q=>({a:clamp(q.a,0,s1),b:clamp(q.b,0,s1),text:q.text})).filter(q=>q.b>q.a+.05);
     }
     /* move inner events with their words: piecewise-linear map old scene time -> new scene time */
     const K=[[0,0]];
-    if(nc&&oc.length===nc.length)oc.forEach((q,k)=>{K.push([q.a,nc[k].a]);K.push([q.b,nc[k].b])});
-    else if(nc&&nc.length&&oc.length){K.push([oc[0].a,nc[0].a]);K.push([oc[oc.length-1].b,nc[nc.length-1].b])}
+    const nk=ncK||nc;if(nk&&oc.length===nk.length)oc.forEach((q,k)=>{K.push([q.a,clamp(nk[k].a,0,s1)]);K.push([q.b,clamp(nk[k].b,0,s1)])});
+    else if(nk&&nk.length&&oc.length){K.push([oc[0].a,clamp(nk[0].a,0,s1)]);K.push([oc[oc.length-1].b,clamp(nk[nk.length-1].b,0,s1)])}
     K.push([s0,s1]);K.sort((p,q)=>p[0]-q[0]);
     for(let k=1;k<K.length;k++){if(K[k][0]<=K[k-1][0])K[k][0]=K[k-1][0]+1e-3;K[k][1]=Math.max(K[k][1],K[k-1][1])}
     const M=t=>{if(t==null||!Number.isFinite(t))return t;if(t<=0)return t;for(let k=1;k<K.length;k++)if(t<=K[k][0]){const [x0,y0]=K[k-1],[x1,y1]=K[k];return y0+(y1-y0)*(t-x0)/(x1-x0)}return t*s1/(s0||1)};
     (s.chars||[]).forEach(c=>{for(const k of ['at','take','drop'])if(c[k]!=null)c[k]=M(c[k]);if(c.bubble){c.bubble.a=M(c.bubble.a);c.bubble.b=M(c.bubble.b)}});
-    (s.objs||[]).forEach(o=>{o.a=M(o.a);o.b=M(o.b)});(s.ovl||[]).forEach(o=>{o.a=M(o.a);o.b=M(o.b)});if(s.at!=null)s.at=M(s.at);
+    (s.objs||[]).forEach(o=>{o.a=M(o.a);o.b=M(o.b)});mapEls(s.els,M);(s.ovl||[]).forEach(o=>{o.a=M(o.a);o.b=M(o.b)});if(s.at!=null)s.at=M(s.at);
     if(s.trans)s.trans.sec=Math.min(s.trans.sec,s1*.5);
     if(Math.abs(s1-s0)>.15)moved++;
     s.sec=s1;s.fixed=true;if(nc&&nc.length)s.cues=nc;else if(R[i]==null){delete s.cues;if(!s.paper&&!s.insert)s.text=''}
   });
   const used=R.filter(Boolean).length;
-  return '. SRT: '+C.length+' line, '+used+'/'+n+' scene voice er sathe milano'+(seq?' (JSON er lekha SRT er sathe mileni, tai kromanushare bosano)':'')+(moved?'. '+moved+' ta scene er somoy thik kora holo':'');
+  return '. SRT: '+C.length+' line, '+used+'/'+n+' scene voice er sathe milano'+(seq?' (JSON er lekha SRT er sathe mileni, tai kromanushare bosano)':'')+(vm==='full'?'. SRT er somoy voice er sathe mileni: audio sune '+V.S.length+' ta kotha-thamar jayga dhore notun kore milano':vm==='light'?'. Voice: '+V.S.length+' ta kotha-thamar jayga dhore sukkho milano':AUD?'. Audio theke voice alada korte parlam na, SRT er somoy rakha holo':'')+(moved?'. '+moved+' ta scene er somoy thik kora holo':'');
 }
 /* Audio: only scenes without an explicit JSON sec are stretched to the remaining audio length */
 function fitAudio(list){
@@ -928,12 +1069,12 @@ function play(list,done,hd){
   const tick=now=>{
     if(id!==run)return;
     if(now-last<32){requestAnimationFrame(tick);return}
-    last=now;const dt=pn?Math.min((now-pn)/1000,.25):0;pn=now;el=ua&&!A.paused&&!A.ended?A.currentTime:el+dt;
+    last=now;const dt=pn?Math.min((now-pn)/1000,.25):0;pn=now;el=ua?(A.ended?el+dt:A.currentTime):el+dt;
     while(i<list.length&&el>=ends[i])i++;
     if(i>=list.length){A.pause();done?.();return}
     safeDraw(big,list[i],el-(ends[i]-list[i].sec));requestAnimationFrame(tick);
   };
-  if(ua){A.currentTime=0;A.play().then(()=>requestAnimationFrame(tick),()=>requestAnimationFrame(tick))}else requestAnimationFrame(tick);
+  if(ua){A.currentTime=0;A.play().then(()=>requestAnimationFrame(tick),()=>{safeDraw(big,list[0],0);$('msg').textContent='Audio chalu hoyni: "Full screen" e chap din, voice er sathe chalbe.'})}else requestAnimationFrame(tick);
 }
 function make(np){
   if(busy)return;
