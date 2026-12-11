@@ -724,16 +724,6 @@ async function addAudio(muxer,cfg,total){
 }
 const hlt=(t,h)=>(h||[]).reduce((x,w)=>x.replace(w,'*'+w+'*'),t);
 function stop(){run++;$('ap').pause()}
-function parseSrt(x){
-  const o=[];x=x.replace(/^\uFEFF/,'').replace(/\r/g,'').trim();
-  x.split(/\n\s*\n/).forEach((b,k)=>{
-    const L=b.split('\n').filter(l=>l.trim()),ti=L.findIndex(l=>l.includes('-->'));if(ti<0)return;
-    const T=(L[ti].match(/\d+:\d+:\d+[,.]\d+/g)||[]).map(v=>{const[h,m,sc,ms]=v.split(/[:,.]/);return Number(h)*3600+Number(m)*60+Number(sc)+parseFloat('0.'+ms)});
-    if(T.length<2)return;
-    o.push({n:ti>0&&/^\d+$/.test(L[0].trim())?+L[0]:k+1,a:T[0],b:T[1],text:L.slice(ti+1).join(' ').replace(/<[^>]+>/g,'').trim()});
-  });
-  return o;
-}
 const OWN=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),
   num=(v,d)=>{if(v==null||typeof v==='boolean'||(typeof v==='string'&&!v.trim()))return d;const n=Number(v);return Number.isFinite(n)?n:d},
   TRANS=new Map([['fade','fade'],['dissolve','fade'],['crossfade','fade'],['black','black'],['fadeblack','black'],['dip','black']]);
@@ -802,33 +792,86 @@ function layout(s){
   for(const c of L)if(Number.isFinite(c.x)&&free.length){let b=0;free.forEach((v,k)=>{if(Math.abs(v-c.x)<Math.abs(free[b]-c.x))b=k});free.splice(b,1)}
   let j=0;for(const c of L)if(!Number.isFinite(c.x))c.x=n===1?.5+(rnd(s.env||0,77)-.5)*.14:free[j++]??.5;
 }
-/* SRT: only scenes mapped by "srt" (or without a JSON sec) are timed from the SRT; scenes with explicit JSON sec keep it */
+function parseSrt(x){
+  /* robust: removes invisible chars (zero-width space, BOM, nbsp) and works even when cues have no blank line between them */
+  x=String(x||'').replace(/[\uFEFF\u200B\u200C\u200D\u2060]/g,'').replace(/\u00A0/g,' ').replace(/\r/g,'');
+  const L=x.split('\n'),o=[];let cur=null;
+  const tt=q=>+q[1]*3600+ +q[2]*60+ +q[3]+parseFloat('0.'+q[4]);
+  for(let i=0;i<L.length;i++){
+    const l=L[i].trim();
+    if(l.includes('-->')){
+      const m=[...l.matchAll(/(\d+):(\d+):(\d+)[,.](\d+)/g)];if(m.length<2)continue;
+      if(cur&&cur.lines.length&&/^\d+$/.test(cur.lines[cur.lines.length-1]))cur.lines.pop();
+      const pn=i>0&&/^\d+$/.test(L[i-1].trim())?+L[i-1].trim():null;
+      cur={n:pn??o.length+1,a:tt(m[0]),b:tt(m[1]),lines:[]};o.push(cur);continue;
+    }
+    if(cur&&l)cur.lines.push(l);
+  }
+  return o.map(c=>({n:c.n,a:c.a,b:c.b,text:c.lines.join(' ').replace(/<[^>]+>/g,'').trim()})).filter(c=>c.b>c.a&&c.text);
+}
+/* SRT = master clock. Every scene is placed on the voice: by its "srt" numbers, else by finding its text in the SRT,
+   else (if the texts do not match at all) in order, one SRT line per scene. JSON "sec" is then replaced by the real time,
+   and every timed event inside the scene (face2/at, take, drop, bubble, props, overlay) is moved with its words. */
+const normT=x=>String(x||'').normalize('NFC').replace(/\*/g,'').replace(/[^\p{L}\p{N}\p{M}]/gu,'').toLowerCase();
 function syncSrt(list){
   const raw=$('srt').value.trim();if(!raw)return '';
   const C=parseSrt(raw);if(!C.length)return '. SRT pore parlam na';
-  const n=list.length,st=[],M=[];let cur=C[0].n,pe=0;
+  let G='';C.forEach(c=>{c.p0=G.length;G+=normT(c.text);c.p1=G.length});
+  const tAt=(p,e)=>{for(const c of C){if(e?p<=c.p1:p<c.p1){if(p<c.p0)return c.a;const n=c.p1-c.p0;return n?c.a+(c.b-c.a)*(p-c.p0)/n:c.a}}return C[C.length-1].b};
+  const n=list.length,R=new Array(n).fill(null);let ptr=0,hit=0,want=0,seq=false;
+  const find=(T,from,lim)=>{if(!T)return -1;let k=G.indexOf(T,from);if(k>=0&&k-from<=lim)return k;const h=T.slice(0,Math.min(12,T.length));k=G.indexOf(h,from);return k>=0&&k-from<=lim?k:-1};
   list.forEach((s,i)=>{
-    const r=[].concat(s.srt??[]).map(Number).filter(Number.isFinite);M[i]=r.length>0||!s.fixed;
-    if(M[i]){const a=r.length?r[0]:cur,b=r.length?r[r.length-1]:a;s.cs=C.filter(c=>c.n>=a&&c.n<=b);cur=b+1}else s.cs=[];
+    const r=[].concat(s.srt??[]).map(Number).filter(Number.isFinite);
+    if(r.length){want++;const A=C.find(c=>c.n===r[0]),B=C.find(c=>c.n===r[r.length-1])||A;if(A){R[i]={p0:A.p0,p1:Math.max(A.p1,B.p1)};ptr=R[i].p1;hit++}return}
+    const T=normT((s.cues&&s.cues.length?s.cues.map(q=>q.text):[s.text]).join(' '));if(!T)return;want++;
+    const k=find(T,ptr,400);if(k<0)return;
+    R[i]={p0:k,p1:Math.min(G.length,k+T.length)};ptr=R[i].p1;hit++;
   });
-  const end=j=>!M[j]?st[j]+list[j].sec:list[j].cs.length?Math.max(st[j]+.6,list[j].cs[list[j].cs.length-1].b+.2):st[j]+list[j].sec;
+  if(!hit||hit<want*.6){seq=true;R.fill(null);let j=0;
+    list.forEach((s,i)=>{if(j>=C.length)return;const m=Math.max(1,(s.cues||[]).length);const A=C[j],B=C[Math.min(C.length-1,j+m-1)];R[i]={p0:A.p0,p1:B.p1,ci:[j,j+m-1]};j+=m});
+  }
+  /* scene start: cut slightly before the voice (middle of the silence before the line) */
+  const bound=p=>{const ci=C.findIndex(c=>c.p0===p&&c.p1>c.p0);if(ci<0)return tAt(p);if(ci===0)return Math.max(0,C[0].a-.25);const pv=C[ci-1].b,a=C[ci].a;return a>pv?Math.max(pv,a-Math.min(.35,(a-pv)/2)):a};
+  const S=new Array(n).fill(null);
+  list.forEach((s,i)=>{if(R[i])S[i]=bound(R[i].p0)});
+  const last=C[C.length-1].b,old=list.map(s=>s.sec);
+  /* scenes with no voice (title card, pure picture): fit them into the free time around the voice */
+  for(let i=0;i<n;){
+    if(S[i]!=null){i++;continue}
+    let j=i;while(j<n&&S[j]==null)j++;
+    const pa=i-1,ws=pa<0?0:Math.max(S[pa]+.4,tAt(R[pa].p1,1)),we=j<n?S[j]:Math.max(ws,last+.6)+old.slice(i,j).reduce((a,b)=>a+b,0);
+    const w0=Math.min(ws,we),tot=old.slice(i,j).reduce((a,b)=>a+b,0)||1;let t=w0;
+    for(let k=i;k<j;k++){S[k]=t;t+=(we-w0)*old[k]/tot}
+    i=j;
+  }
+  S[0]=0;for(let i=1;i<n;i++)S[i]=Math.max(S[i],S[i-1]+.1);
+  const END=Math.max(AUD?.duration||0,last+.6,S[n-1]+.6);
+  let moved=0;
   list.forEach((s,i)=>{
-    if(!i)st[i]=0;
-    else if(M[i]&&M[i-1]&&s.cs.length)st[i]=Math.max(pe,s.cs[0].a-.2,st[i-1]+.5);
-    else if(M[i]&&s.cs.length)st[i]=Math.max(end(i-1),st[i-1]+.5);
-    else st[i]=end(i-1);
-    if(s.cs.length)pe=s.cs[s.cs.length-1].b;
+    const s0=s.sec,s1=Math.max(.1,(i<n-1?S[i+1]:END)-S[i]),st=S[i],oc=(s.cues||[]).slice();
+    let nc=null;
+    if(R[i]){
+      if(seq){const [x,y]=R[i].ci,cs=C.slice(x,Math.min(C.length,y+1));nc=cs.map(c=>({a:c.a-st,b:c.b-st,text:c.text}))}
+      else if(oc.length){let p=R[i].p0;nc=oc.map(q=>{const T=normT(q.text),k=find(T,p,80);if(k<0)return null;p=k+T.length;return{a:tAt(k)-st,b:tAt(k+T.length,1)-st,text:q.text}});
+        if(nc.some(q=>!q)){const a=tAt(R[i].p0)-st,b=tAt(R[i].p1,1)-st,L=oc.reduce((m,q)=>m+Math.max(1,normT(q.text).length),0);let u=a;nc=oc.map(q=>{const d=(b-a)*Math.max(1,normT(q.text).length)/L,o={a:u,b:u+d,text:q.text};u+=d;return o})}}
+      else nc=[{a:tAt(R[i].p0)-st,b:tAt(R[i].p1,1)-st,text:s.text||C.filter(c=>c.p0>=R[i].p0&&c.p1<=R[i].p1).map(c=>c.text).join(' ')}];
+      nc=nc.map(q=>({a:clamp(q.a,0,s1),b:clamp(q.b,0,s1),text:q.text})).filter(q=>q.b>q.a+.05);
+    }
+    /* move inner events with their words: piecewise-linear map old scene time -> new scene time */
+    const K=[[0,0]];
+    if(nc&&oc.length===nc.length)oc.forEach((q,k)=>{K.push([q.a,nc[k].a]);K.push([q.b,nc[k].b])});
+    else if(nc&&nc.length&&oc.length){K.push([oc[0].a,nc[0].a]);K.push([oc[oc.length-1].b,nc[nc.length-1].b])}
+    K.push([s0,s1]);K.sort((p,q)=>p[0]-q[0]);
+    for(let k=1;k<K.length;k++){if(K[k][0]<=K[k-1][0])K[k][0]=K[k-1][0]+1e-3;K[k][1]=Math.max(K[k][1],K[k-1][1])}
+    const M=t=>{if(t==null||!Number.isFinite(t))return t;if(t<=0)return t;for(let k=1;k<K.length;k++)if(t<=K[k][0]){const [x0,y0]=K[k-1],[x1,y1]=K[k];return y0+(y1-y0)*(t-x0)/(x1-x0)}return t*s1/(s0||1)};
+    (s.chars||[]).forEach(c=>{for(const k of ['at','take','drop'])if(c[k]!=null)c[k]=M(c[k]);if(c.bubble){c.bubble.a=M(c.bubble.a);c.bubble.b=M(c.bubble.b)}});
+    (s.objs||[]).forEach(o=>{o.a=M(o.a);o.b=M(o.b)});(s.ovl||[]).forEach(o=>{o.a=M(o.a);o.b=M(o.b)});if(s.at!=null)s.at=M(s.at);
+    if(s.trans)s.trans.sec=Math.min(s.trans.sec,s1*.5);
+    if(Math.abs(s1-s0)>.15)moved++;
+    s.sec=s1;s.fixed=true;if(nc&&nc.length)s.cues=nc;else if(R[i]==null){delete s.cues;if(!s.paper&&!s.insert)s.text=''}
   });
-  const T=Math.max(AUD?.duration||0,pe+.5,st[n-1]+.6);let late=0;
-  list.forEach((s,i)=>{
-    if(!M[i])return;
-    s.sec=Math.max(.6,(i<n-1?st[i+1]:T)-st[i]);
-    late+=s.cs.filter(c=>c.a<st[i]).length;
-    if(s.cs.length){const q=s.cs.map(c=>({a:Math.max(0,c.a-st[i]),b:c.b-st[i],text:c.text})).filter(c=>c.b>c.a);if(q.length)s.cues=q}
-  });
-  const used=new Set(list.flatMap(s=>s.cs.map(c=>c.n))).size,fx=M.filter(m=>!m).length;
-  list.forEach(s=>delete s.cs);
-  return '. SRT: '+C.length+' line'+(used<C.length?' ('+(C.length-used)+' ta line kono scene e nei!)':' sob mile geche')+(fx?'. '+fx+' ta scene e JSON sec ache, SRT srt field nei, tai sec rakha holo':'')+(late?'. '+late+' ta SRT line JSON timing er jonno aage/pore porche':'');
+  const used=R.filter(Boolean).length;
+  return '. SRT: '+C.length+' line, '+used+'/'+n+' scene voice er sathe milano'+(seq?' (JSON er lekha SRT er sathe mileni, tai kromanushare bosano)':'')+(moved?'. '+moved+' ta scene er somoy thik kora holo':'');
 }
 /* Audio: only scenes without an explicit JSON sec are stretched to the remaining audio length */
 function fitAudio(list){
